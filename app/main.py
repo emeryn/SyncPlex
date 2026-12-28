@@ -1,6 +1,6 @@
+import contextlib
 import logging
-from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -11,16 +11,27 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
+import api_keys
 import auth
 import config
 import file_manager as fm
+import mcp_server
 import plex_service as plex
+import subscriptions
 from auth import Session, require_user
 from download_manager import manager as downloads
+from download_manager import queue_media
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("syncplex")
 
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI):
+    # The MCP session manager needs its task group running while the app serves requests.
+    subscriptions.start()
+    async with mcp_server.mcp.session_manager.run():
+        yield
 
 
 class CachedStaticFiles(StaticFiles):
@@ -32,9 +43,10 @@ class CachedStaticFiles(StaticFiles):
         return response
 
 
-app = FastAPI(title=config.APP_NAME, version=config.APP_VERSION)
+app = FastAPI(title=config.APP_NAME, version=config.APP_VERSION, lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", CachedStaticFiles(directory=config.BASE_DIR / "static"), name="static")
+app.mount("/mcp", mcp_server.asgi_app())
 templates = Jinja2Templates(directory=config.BASE_DIR / "templates")
 
 image_client = httpx.AsyncClient(headers=config.PLEX_HEADERS, timeout=20, follow_redirects=True)
@@ -57,6 +69,17 @@ class ConnectionRequest(BaseModel):
 
 class DeleteRequest(BaseModel):
     paths: List[str]
+
+
+class KeyRequest(BaseModel):
+    name: str = Field(default="MCP client", min_length=1, max_length=60)
+
+
+class SubscriptionRequest(BaseModel):
+    kind: Literal["series", "regex"]
+    server_id: str = ""
+    key: str = ""
+    pattern: str = Field(default="", max_length=200)
 
 
 # ---------------------------------------------------------------- error handling
@@ -242,11 +265,7 @@ def api_downloads(user: Session = Depends(require_user)):
 
 @app.post("/api/downloads", tags=["downloads"])
 def api_download(req: DownloadRequest, user: Session = Depends(require_user)):
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        expanded = list(pool.map(lambda k: plex.expand_keys(user.token, req.server_id, k), dict.fromkeys(req.keys)))
-    keys = list(dict.fromkeys(k for group in expanded for k in group))
-    queued = sum(downloads.enqueue(req.server_id, k, user.username, user.token) for k in keys)
-    return {"queued": queued, "skipped": len(keys) - queued}
+    return queue_media(user.token, req.server_id, req.keys, user.username)
 
 
 @app.post("/api/downloads/{action}", tags=["downloads"])
@@ -273,6 +292,63 @@ def api_task_action(task_id: str, action: str, user: Session = Depends(require_u
     except KeyError:
         raise HTTPException(404, "Download not found")
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------------- API keys (MCP)
+
+def _mcp_url(request: Request) -> str:
+    return str(request.base_url).rstrip("/") + "/mcp"
+
+
+@app.get("/api/keys", tags=["settings"])
+def api_keys_list(request: Request, user: Session = Depends(require_user)):
+    return {"mcp_url": _mcp_url(request), "keys": api_keys.store.list_for(user.user_id)}
+
+
+@app.post("/api/keys", tags=["settings"])
+def api_keys_create(req: KeyRequest, user: Session = Depends(require_user)):
+    public, raw = api_keys.store.create(user.user_id, user.username, user.token, req.name.strip())
+    log.info("%s created an API key '%s'", user.username, public["name"])
+    # The raw key is returned only once: only its hash is stored.
+    return {**public, "key": raw}
+
+
+@app.delete("/api/keys/{key_id}", tags=["settings"])
+def api_keys_revoke(key_id: str, user: Session = Depends(require_user)):
+    if not api_keys.store.revoke(key_id, user.user_id):
+        raise HTTPException(404, "API key not found")
+    log.info("%s revoked an API key", user.username)
+    return {"status": "ok"}
+
+
+# ---------------------------------------------------------------- subscriptions
+
+@app.get("/api/subscriptions", tags=["subscriptions"])
+def api_subscriptions(user: Session = Depends(require_user)):
+    return subscriptions.store.list_for(user.user_id)
+
+
+@app.post("/api/subscriptions", tags=["subscriptions"])
+def api_subscriptions_create(req: SubscriptionRequest, user: Session = Depends(require_user)):
+    owner = {"user_id": user.user_id, "username": user.username, "token": user.token}
+    try:
+        return subscriptions.create(owner, req.kind, server_id=req.server_id, key=req.key, pattern=req.pattern)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/subscriptions/{sub_id}", tags=["subscriptions"])
+def api_subscriptions_delete(sub_id: str, user: Session = Depends(require_user)):
+    if not subscriptions.store.delete(sub_id, user.user_id):
+        raise HTTPException(404, "Subscription not found")
+    return {"status": "ok"}
+
+
+@app.post("/api/subscriptions/run", tags=["subscriptions"])
+def api_subscriptions_run(user: Session = Depends(require_user)):
+    """Checks every subscription now instead of waiting for the next scheduled run."""
+    queued = subscriptions.run_all()
+    return {"queued": queued, "subscriptions": subscriptions.store.list_for(user.user_id)}
 
 
 # ---------------------------------------------------------------- files

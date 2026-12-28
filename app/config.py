@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_NAME = "SyncPlex"
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", "/config"))
@@ -18,6 +18,8 @@ ALLOWED_USERS = {u.strip().lower() for u in os.getenv("ALLOWED_USERS", "").split
 
 SESSION_TTL_DAYS = int(os.getenv("SESSION_TTL_DAYS", "30"))
 MAX_CONCURRENT_DOWNLOADS = max(1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "1")))
+# How often subscriptions are checked against the servers shared with their owners.
+SUBSCRIPTION_INTERVAL_MINUTES = max(5, int(os.getenv("SUBSCRIPTION_INTERVAL_MINUTES", "60")))
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 

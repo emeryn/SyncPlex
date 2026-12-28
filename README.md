@@ -21,6 +21,11 @@
     * Files already on disk are skipped.
 * **💻 Download to this device:** fetch the original file straight from the Plex server in your browser.
 * **🗂️ Files & storage:** browse, sort and delete files in the download folder, with disk usage.
+* **🔔 Subscriptions:** a background job checks the shared servers on a schedule and queues what you do not have yet.
+    * **Series:** follow one show on one server, new episodes are downloaded as they appear.
+    * **Regex:** a case-insensitive pattern on movie and show titles (e.g. `Harry Potter`) matched across all your shared servers.
+    * Anything already seen is never fetched twice, so a file you delete stays deleted.
+* **🤖 MCP server:** let an AI assistant search, download, manage subscriptions and clean files for you. Create an API key in **Settings**.
 * **🔌 Connection manager:** connections are probed automatically (direct first, relay last); you can pin a specific address to bypass relay speed caps.
 
 ---
@@ -78,6 +83,16 @@ Open `http://YOUR_SERVER_IP:8000` and click **Sign in with Plex**. A Plex window
 3. **Hover a poster** for quick actions: open (shows/seasons), details, sync to server, download to this device.
 4. **Sync Queue:** follow progress, pause the queue to free bandwidth (downloads resume where they stopped), retry failures.
 5. **Files & Storage:** clean up the download folder.
+6. **Settings:** create or revoke API keys for the MCP server, and manage your subscriptions.
+
+## 🤖 MCP server
+
+1. Open **Settings** and create an API key. It is shown only once.
+2. Point your MCP client at `http://SYNCPLEX_URL/mcp/` (streamable HTTP, keep the trailing slash) with the header `Authorization: Bearer spx_...`.
+
+Tools: `list_servers`, `search`, `get_item`, `list_children`, `queue_download`, `queue_status`, `queue_action`, `list_files`, `delete_files`, `storage`, `list_subscriptions`, `create_subscription`, `delete_subscription`.
+
+Series subscriptions can only be created through MCP (the Settings page creates regex ones).
 
 ## ⚙️ Environment variables
 
@@ -86,6 +101,7 @@ Open `http://YOUR_SERVER_IP:8000` and click **Sign in with Plex**. A Plex window
 | `ALLOWED_USERS` | *(empty)* | Plex usernames/emails allowed to sign in. Empty = everyone. |
 | `MAX_CONCURRENT_DOWNLOADS` | `1` | Parallel downloads in the server queue. |
 | `SESSION_TTL_DAYS` | `30` | How long a sign-in lasts. |
+| `SUBSCRIPTION_INTERVAL_MINUTES` | `60` | Minutes between subscription checks (minimum 5). |
 | `DATA_DIR` | `/config` | Where sessions and the client identifier are stored. |
 | `DOWNLOAD_DIR` | `/downloads` | Download destination. |
 
@@ -93,6 +109,9 @@ Open `http://YOUR_SERVER_IP:8000` and click **Sign in with Plex**. A Plex window
 * Plex tokens stay on the server: the browser only gets an opaque, HttpOnly session cookie, and posters go through a proxy.
 * Sessions are stored in `/config/sessions.json`; keep this folder private. Delete it to sign everyone out.
 * Signing out of SyncPlex does not revoke the Plex authorization. You can revoke it in Plex under *Settings → Authorized Devices*.
+* An API key gives full control on your behalf, **including deleting files**. Revoke it in Settings if it leaks.
+* API keys are stored hashed, but each one (and each subscription) keeps a copy of your Plex token in `/config/api_keys.json` and `/config/subscriptions.json` so it works without a browser session. Keep `/config` private.
+* Run a single uvicorn worker: the download queue and the subscription scheduler live in memory.
 * Put SyncPlex behind HTTPS (reverse proxy) if it is exposed outside your network.
 * Only use it with content you are allowed to copy.
 

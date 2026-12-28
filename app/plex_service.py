@@ -401,27 +401,62 @@ def expand_keys(token, server_id, key):
     return []
 
 
+def media_location(m):
+    """Folder (relative to the download directory), file name without extension, and extension of a movie or episode."""
+    _, part = _first_media(m)
+    ext = PurePosixPath(part.get("file", "").replace("\\", "/")).suffix.lstrip(".") or part.get("container") or "mkv"
+    title = m.get("title", "Unknown")
+    if m.get("type") == "episode":
+        show = safe_name(m.get("grandparentTitle"))
+        season, episode = m.get("parentIndex") or 0, m.get("index") or 0
+        folder = PurePosixPath("tvshows", show, f"Season {season:02}")
+        stem = f"{show} - S{season:02}E{episode:02} - {safe_name(title)}"
+    else:
+        year = f" ({m['year']})" if m.get("year") else ""
+        folder = PurePosixPath("movies")
+        stem = f"{safe_name(title)}{year}"
+    return folder, stem, ext
+
+
+def metadata(token, server_id, key):
+    """Raw Plex metadata of one item (movie, show, season or episode)."""
+    return _metadata(connect(token, server_id), key)
+
+
+def show_leaves(token, server_id, key):
+    """Raw metadata of every episode of a show, with the media info needed to name the files."""
+    server = connect(token, server_id)
+    return server_get(server, f"/library/metadata/{key}/allLeaves").get("Metadata", [])
+
+
+def iter_library(token, server_id, section_id, page=200):
+    """Yields the raw metadata of every item in a library section, one page at a time."""
+    server = connect(token, server_id)
+    start = 0
+    while True:
+        mc = server_get(server, f"/library/sections/{section_id}/all", {"X-Plex-Container-Start": start, "X-Plex-Container-Size": page})
+        items = mc.get("Metadata", [])
+        yield from items
+        start += len(items)
+        if not items or start >= mc.get("totalSize", mc.get("size", 0)):
+            break
+
+
 def get_file_info(token, server_id, key):
     server = connect(token, server_id)
     m = _metadata(server, key)
     if m.get("type") not in ("movie", "episode") or not m.get("Media"):
         raise PlexError("This item is not a downloadable file", 400)
 
-    media, part = _first_media(m)
-    ext = PurePosixPath(part.get("file", "").replace("\\", "/")).suffix.lstrip(".") or part.get("container") or "mkv"
-    title = m.get("title", "Unknown")
-
+    folder, stem, ext = media_location(m)
+    rel_path = folder / f"{stem}.{ext}"
     if m["type"] == "episode":
-        show = safe_name(m.get("grandparentTitle"))
-        season, episode = m.get("parentIndex") or 0, m.get("index") or 0
-        rel_path = PurePosixPath("tvshows", show, f"Season {season:02}", f"{show} - S{season:02}E{episode:02} - {safe_name(title)}.{ext}")
-        display = f"{m.get('grandparentTitle')} · S{season:02}E{episode:02}"
+        display = f"{m.get('grandparentTitle')} · S{(m.get('parentIndex') or 0):02}E{(m.get('index') or 0):02}"
         poster = m.get("parentThumb") or m.get("grandparentThumb")
     else:
-        year = f" ({m['year']})" if m.get("year") else ""
-        rel_path = PurePosixPath("movies", f"{safe_name(title)}{year}.{ext}")
-        display = f"{title}{year}"
+        display = f"{m.get('title', 'Unknown')}{' (' + str(m['year']) + ')' if m.get('year') else ''}"
         poster = m.get("thumb")
+    _, part = _first_media(m)
 
     return {
         "url": f"{server.uri}{part['key']}",

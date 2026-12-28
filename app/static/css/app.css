@@ -446,3 +446,21 @@ a.file-name:hover span { text-decoration: underline; }
 .login-status { min-height: 20px; margin-top: 14px; font-size: 13px; color: var(--muted); }
 .login-status.error { color: var(--red); }
 .login-note { margin-top: 22px; font-size: 12px; line-height: 1.6; color: var(--faint); }
+
+/* Settings */
+.settings { display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
+.settings-section { padding: 22px; }
+.settings-section h3 { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+.settings-section > p { margin-bottom: 14px; line-height: 1.6; }
+.settings-section code { font-size: 12px; color: var(--plex); }
+.settings-label { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.copy-row { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; margin-bottom: 14px; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line); border-radius: 8px; }
+.copy-row code { overflow-wrap: anywhere; font-size: 13px; }
+.form-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.form-row .input { flex: 1; min-width: 180px; width: auto; }
+.settings-block { margin-top: 16px; }
+.settings-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.settings-list li { display: flex; align-items: center; gap: 12px; padding: 12px; background: rgba(0, 0, 0, 0.2); border: 1px solid var(--line); border-radius: 8px; }
+.settings-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-reveal { margin-top: 14px; padding: 14px; border: 1px solid rgba(229, 160, 13, 0.45); border-radius: 8px; background: rgba(229, 160, 13, 0.08); }
+.key-reveal strong { color: var(--plex); }

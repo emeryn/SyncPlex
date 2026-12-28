@@ -136,6 +136,7 @@ const routes = [
     {re: /^\/search$/, nav: 'search', render: renderSearch},
     {re: /^\/downloads$/, nav: 'downloads', render: renderDownloads},
     {re: /^\/files$/, nav: 'files', render: renderFiles},
+    {re: /^\/settings$/, nav: 'settings', render: renderSettings},
 ];
 
 function parseHash() {
@@ -716,6 +717,133 @@ async function taskAction(taskId, op) {
     } catch (e) { toast(e.message, 'error'); }
 }
 
+// ---------------------------------------------------------------- settings
+
+const formatDate = ts => (ts ? new Date(ts * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : 'Never');
+
+async function renderSettings(token) {
+    setHeader('Settings');
+    view.innerHTML = `
+        <div class="settings">
+            <section class="panel settings-section" id="keys-section">${spinner()}</section>
+            <section class="panel settings-section" id="subs-section">${spinner()}</section>
+        </div>`;
+    await Promise.all([renderKeys(token), renderSubscriptions(token)]);
+}
+
+async function renderKeys(token) {
+    const data = await api('/api/keys');
+    if (isStale(token)) return;
+    const keys = data.keys.length
+        ? `<ul class="settings-list">${data.keys.map(k => `
+            <li>
+                <div class="grow"><div class="settings-title">${esc(k.name)}</div>
+                <div class="small muted">Created ${formatDate(k.created)} · last used ${formatDate(k.last_used)}</div></div>
+                <button class="btn-icon danger" data-action="key-revoke" data-id="${esc(k.id)}" data-name="${esc(k.name)}" title="Revoke"><i class="fa-solid fa-trash-can"></i></button>
+            </li>`).join('')}</ul>`
+        : '<p class="small muted">No API key yet.</p>';
+
+    $('#keys-section').innerHTML = `
+        <h3>AI assistants (MCP)</h3>
+        <p class="small muted">Connect an AI assistant to SyncPlex. It can search, download, manage files and subscriptions, with your rights.</p>
+        <label class="settings-label">Server URL</label>
+        <div class="copy-row"><code class="grow">${esc(data.mcp_url)}</code>
+            <button class="btn" data-action="copy" data-copy="${esc(data.mcp_url)}"><i class="fa-regular fa-copy"></i> Copy</button></div>
+        <p class="small muted">Send the key in the header <code>Authorization: Bearer &lt;key&gt;</code>.</p>
+        <div id="key-reveal"></div>
+        <div class="form-row">
+            <input id="key-name" class="input" placeholder="Name, e.g. Claude Desktop" maxlength="60">
+            <button class="btn btn-primary" data-action="key-create"><i class="fa-solid fa-plus"></i> Create key</button>
+        </div>
+        <div class="settings-block">${keys}</div>`;
+}
+
+async function renderSubscriptions(token) {
+    const subs = await api('/api/subscriptions');
+    if (isStale(token)) return;
+    const list = subs.length
+        ? `<ul class="settings-list">${subs.map(s => `
+            <li>
+                <i class="fa-solid ${s.kind === 'series' ? 'fa-tv' : 'fa-filter'} c-plex"></i>
+                <div class="grow">
+                    <div class="settings-title">${esc(s.title)}</div>
+                    <div class="small muted">${s.kind === 'series' ? 'Series' : 'Pattern'} · last check ${formatDate(s.last_run)} · ${s.last_queued} queued last time
+                        ${s.last_error ? `<span class="c-red"> · ${esc(s.last_error)}</span>` : ''}</div>
+                </div>
+                <button class="btn-icon danger" data-action="sub-delete" data-id="${esc(s.id)}" data-name="${esc(s.title)}" title="Stop following"><i class="fa-solid fa-trash-can"></i></button>
+            </li>`).join('')}</ul>`
+        : '<p class="small muted">No subscription yet.</p>';
+
+    $('#subs-section').innerHTML = `
+        <h3>Subscriptions</h3>
+        <p class="small muted">Checked automatically on every server shared with you. Anything matching that is not on disk yet gets downloaded.
+            Pattern subscriptions use case-insensitive regular expressions on movie and show titles; a matching show brings all its episodes.
+            Series subscriptions are created from an AI assistant (search a show, then follow it).</p>
+        <div class="form-row">
+            <input id="sub-pattern" class="input" placeholder="e.g. Harry Potter" maxlength="200">
+            <button class="btn btn-primary" data-action="sub-create"><i class="fa-solid fa-bell"></i> Subscribe</button>
+            <button class="btn" data-action="sub-run" title="Check every subscription now"><i class="fa-solid fa-rotate"></i> Check now</button>
+        </div>
+        <div class="settings-block">${list}</div>`;
+}
+
+async function createKey() {
+    const name = $('#key-name').value.trim() || 'MCP client';
+    try {
+        const key = await api('/api/keys', {method: 'POST', body: {name}});
+        await renderKeys(state.route); // re-renders the section, so the reveal box is added afterwards
+        $('#key-reveal').innerHTML = `
+            <div class="key-reveal">
+                <div class="small"><strong>Copy this key now, it will not be shown again.</strong></div>
+                <div class="copy-row"><code class="grow">${esc(key.key)}</code>
+                    <button class="btn" data-action="copy" data-copy="${esc(key.key)}"><i class="fa-regular fa-copy"></i> Copy</button></div>
+            </div>`;
+        $('#key-reveal').scrollIntoView({block: 'nearest'});
+    } catch (e) { toast(e.message, 'error'); }
+}
+
+function revokeKey(id, name) {
+    openConfirm('Revoke API key', `"${name}" will stop working immediately.`, async () => {
+        try {
+            await api(`/api/keys/${enc(id)}`, {method: 'DELETE'});
+            toast('Key revoked');
+            await renderKeys(state.route);
+        } catch (e) { toast(e.message, 'error'); }
+    });
+}
+
+async function createSubscription() {
+    const pattern = $('#sub-pattern').value.trim();
+    if (!pattern) return toast('Enter a pattern', 'error');
+    try {
+        await api('/api/subscriptions', {method: 'POST', body: {kind: 'regex', pattern}});
+        toast('Subscribed');
+        await renderSubscriptions(state.route);
+    } catch (e) { toast(e.message, 'error'); }
+}
+
+async function runSubscriptions() {
+    try {
+        const data = await api('/api/subscriptions/run', {method: 'POST'});
+        toast(`Check done: ${data.queued} item(s) queued`);
+        await renderSubscriptions(state.route);
+    } catch (e) { toast(e.message, 'error'); }
+}
+
+function deleteSubscription(id, name) {
+    openConfirm('Stop following', `"${name}" will stop. Files already downloaded are kept.`, async () => {
+        try {
+            await api(`/api/subscriptions/${enc(id)}`, {method: 'DELETE'});
+            toast('Subscription removed');
+            await renderSubscriptions(state.route);
+        } catch (e) { toast(e.message, 'error'); }
+    });
+}
+
+function copyText(text) {
+    navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Copy failed', 'error'));
+}
+
 // ---------------------------------------------------------------- files
 
 const FILE_ICONS = {folder: 'fa-folder c-plex', video: 'fa-film c-blue', partial: 'fa-hourglass-half faint', file: 'fa-file faint'};
@@ -858,6 +986,12 @@ const actions = {
     },
     'file-delete': el => deleteFiles([el.dataset.path]),
     'files-delete-selected': () => deleteFiles([...state.files.selected]),
+    'copy': el => copyText(el.dataset.copy),
+    'key-create': createKey,
+    'key-revoke': el => revokeKey(el.dataset.id, el.dataset.name),
+    'sub-create': createSubscription,
+    'sub-run': runSubscriptions,
+    'sub-delete': el => deleteSubscription(el.dataset.id, el.dataset.name),
 };
 
 document.addEventListener('click', e => {

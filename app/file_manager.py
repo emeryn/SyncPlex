@@ -32,6 +32,15 @@ def _dir_size(path):
     return total
 
 
+def has_media(folder, stem):
+    """True when a finished file named `<stem>.<ext>` already exists in `folder` (partial downloads do not count)."""
+    _, target = _resolve(str(folder))
+    if not target.is_dir():
+        return False
+    prefix = f"{stem}."
+    return any(e.name.startswith(prefix) and not e.name.endswith(".part") for e in os.scandir(target))
+
+
 def list_directory(rel_path=""):
     root, target = _resolve(rel_path)
     if not target.is_dir():

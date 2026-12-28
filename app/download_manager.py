@@ -8,6 +8,7 @@ import os
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
 import httpx
@@ -248,3 +249,12 @@ class DownloadManager:
 
 
 manager = DownloadManager(config.MAX_CONCURRENT_DOWNLOADS)
+
+
+def queue_media(token, server_id, keys, username):
+    """Expands shows and seasons to their episodes, then queues them. Returns the queued and skipped counts."""
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        expanded = list(pool.map(lambda k: plex.expand_keys(token, server_id, k), dict.fromkeys(keys)))
+    unique = list(dict.fromkeys(k for group in expanded for k in group))
+    queued = sum(manager.enqueue(server_id, k, username, token) for k in unique)
+    return {"queued": queued, "skipped": len(unique) - queued}
